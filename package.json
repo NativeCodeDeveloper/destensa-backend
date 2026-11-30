@@ -6,6 +6,7 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "test:concurrencia-reserva": "node scripts/test_concurrencia_reservas.mjs",
+    "test:concurrencia-reserva-atencion": "node scripts/test_concurrencia_reserva_atencion.mjs",
     "test:concurrencia-actualizacion-reserva": "node scripts/test_concurrencia_actualizacion_reservas.mjs",
     "test:reservas": "node --test pruebas/reservas/*.test.mjs"
   },

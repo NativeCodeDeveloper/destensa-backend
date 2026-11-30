@@ -9,6 +9,7 @@ import DataBase from "../config/Database.js";
 const COLUMNAS_PUBLICAS = `
     p.id_profesional, p.nombreProfesional, p.descripcionProfesional,
     c.descripcionCategoria AS categoriaProfesional,
+    c.estado AS categoriaEstado,
     p.idCategoriaAtencion,
     p.imagenProfesional, p.estado_Profesional, p.correo_profesional, p.correoContacto,
     p.numeroTelefono, p.rutProfesional, p.usuarioAsignadoClerk,
@@ -225,13 +226,17 @@ export default class Profesionales {
     // Mismos criterios que validarDisponibilidadEnConexion (ReservaPacientes.js):
     // estadoPeticion IN (1,3), estadoReserva <> 'cancelada', bloqueos vigentes,
     // y reservas multidia (fechaInicio <= fecha <= fechaFinalizacion).
+    // La columna `tipo` distingue reserva de bloqueo para que el balanceo de carga
+    // (services/asignacionAgendas.js) cuente solo reservas; aditiva, sin cambiar la
+    // superposicion que calcula la disponibilidad.
     async seleccionarOcupacionPorCategoriaYFecha(idCategoriaAtencion, fecha) {
         try {
             const conexion = DataBase.getInstance();
             const query = `
             SELECT r.id_profesional AS id_profesional,
                    r.horaInicio AS horaInicio,
-                   r.horaFinalizacion AS horaFinalizacion
+                   r.horaFinalizacion AS horaFinalizacion,
+                   'reserva' AS tipo
             FROM reservaPacientes r
             INNER JOIN profesionales p ON p.id_profesional = r.id_profesional
             WHERE p.idCategoriaAtencion = ?
@@ -243,7 +248,8 @@ export default class Profesionales {
             UNION ALL
             SELECT b.id_profesional AS id_profesional,
                    b.horaInicio AS horaInicio,
-                   b.horaFinalizacion AS horaFinalizacion
+                   b.horaFinalizacion AS horaFinalizacion,
+                   'bloqueo' AS tipo
             FROM bloqueoAgenda b
             INNER JOIN profesionales p ON p.id_profesional = b.id_profesional
             WHERE p.idCategoriaAtencion = ?

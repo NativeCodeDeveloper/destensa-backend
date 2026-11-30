@@ -16,6 +16,8 @@ import {
     CODIGO_COMENTARIO_INVALIDO,
 } from "../services/camposReserva.js";
 import { leerDocumentoPaciente, mensajeErrorDocumento } from "../services/documentoPaciente.js";
+import { hoyClinica, minutosActualesClinica, esDiaHabil, APERTURA_MIN, CIERRE_MIN } from "../services/horarioClinica.js";
+import { ordenarAgendasPorCarga } from "../services/asignacionAgendas.js";
 
 function responderErrorReserva(res, error) {
     const errorDocumento = mensajeErrorDocumento(error);
@@ -42,6 +44,115 @@ function responderErrorReserva(res, error) {
     console.error(error);
     return res.status(500).send({message: error.message});
 }
+
+// NICODEX: paso final del flujo por atenciones — registra o identifica al paciente
+// en pacienteDatos. insertPacientemp es idempotente por RUT: si ya existe lo
+// identifica (duplicado:true) y no crea otra fila. Best-effort: la reserva ya está
+// asegurada cuando esto corre, así que una falla no puede invalidarla.
+async function registrarPacienteDeReservaAtencion(paciente) {
+    try {
+        const clasePacientes = new Pacientes();
+        const respuesta = await clasePacientes.insertPacientemp(
+            paciente.nombrePaciente,
+            paciente.apellidoPaciente,
+            paciente.rut,
+            null, // nacimiento
+            null, // sexo
+            0,    // prevision_id
+            paciente.telefono,
+            paciente.email,
+            null, // direccion
+            "chile",
+        );
+        if (respuesta?.duplicado) {
+            console.info("[RESERVAS] Paciente ya registrado (RUT existente): se identifica el existente.");
+        }
+    } catch (error) {
+        console.error("[RESERVAS] No se pudo registrar al paciente en pacienteDatos (la reserva ya quedó creada):", error.message);
+    }
+}
+
+// NICODEX: notificaciones del flujo por atenciones. Reutiliza los mismos servicios
+// del flujo administrativo (correo al paciente, correo al equipo, WhatsApp y correo
+// al profesional de la agenda asignada), con origen "web" para que el equipo
+// distinga estas reservas. Ningún fallo de correo/WhatsApp se propaga: la reserva
+// ya está registrada y responder 500 haría reintentar y duplicar la hora.
+async function notificarReservaPorAtencion({ reserva, paciente, agenda }) {
+    const {
+        id_reserva, fechaInicio, fechaFinalizacion, horaInicio, horaFinalizacion,
+        monto_reserva, motivo_reserva,
+    } = reserva;
+    const { nombrePaciente, apellidoPaciente, rut, telefono, email } = paciente;
+    const nombreProfesional = agenda.nombreProfesional || null;
+
+    if (email) {
+        try {
+            await NotificacionAgendamiento.enviarCorreoConfirmacionReserva({
+                to: email,
+                nombreProfesional,
+                nombrePaciente,
+                apellidoPaciente,
+                rut,
+                telefono,
+                fechaInicio,
+                horaInicio,
+                fechaFinalizacion,
+                horaFinalizacion,
+                monto_reserva,
+                motivo_reserva,
+                estadoReserva: "reservada",
+                id_reserva,
+            });
+        } catch (err) {
+            console.error("[MAIL] Error:", err.message);
+        }
+    }
+
+    NotificacionAgendamiento.enviarCorreoConfirmacionEquipo({
+        nombreProfesional,
+        nombrePaciente,
+        apellidoPaciente,
+        fechaInicio,
+        horaInicio,
+        monto_reserva,
+        motivo_reserva,
+        accion: "AGENDADA",
+        origen: "web",
+        id_reserva,
+    }).catch((err) => console.error("[MAIL EQUIPO] Error:", err.message));
+
+    notificacionAgendamiento({
+        telefono,
+        nombre: nombrePaciente,
+        apellido: apellidoPaciente,
+        nombreProfesional,
+        motivo_reserva,
+        fecha: fechaInicio,
+        hora: horaInicio,
+        id_reserva,
+    }).catch((err) => console.error("[WSP] Error:", err.message));
+
+    try {
+        const claseProfesionales = new Profesionales();
+        const correoEnArray = await claseProfesionales.seleccionarCorreoEspecificoPorProfesional(agenda.id_profesional);
+        const correoDelProfesional = correoEnArray?.[0]?.correoContacto;
+        const nombreProfesionalCorreo = correoEnArray?.[0]?.nombreProfesional || nombreProfesional;
+
+        if (correoDelProfesional) {
+            enviarCorreoProfesionales(
+                correoDelProfesional,
+                nombreProfesionalCorreo,
+                `${nombrePaciente} ${apellidoPaciente}`,
+                fechaInicio,
+                horaInicio,
+                { id_reserva, nombrePaciente, apellidoPaciente, fechaFinalizacion, horaFinalizacion },
+            ).catch((err) => console.error("[MAIL PROFESIONAL] Error:", err.message));
+        }
+    } catch (error) {
+        console.error("[RESERVAS] Notificacion al profesional fallo (la reserva ya quedó creada):", error.message);
+    }
+}
+
 
 export default class ReservaPacienteController {
     constructor() {
@@ -866,17 +977,22 @@ export default class ReservaPacienteController {
 
     // NICODEX: PASO FINAL DEL FLUJO POR ATENCIONES (paciente anonimo, sin eleccion
     // de profesional). Recibe { id_tarifaProfesional, fecha, horaInicio, nombre,
-    // apellido, rut, telefono, email }; busca la duracion de la tarifa, recorre las
-    // agendas activas de su categoria de atencion y asigna la PRIMERA libre dentro
-    // de su lock individual (GET_LOCK). Si ninguna esta libre responde 409
-    // "conflicto". Responde con la agenda asignada para que el paso de confirmacion
-    // muestre el lugar de atencion real.
+    // apellido, rut, telefono, email }. La tarifa es el contrato: duracion,
+    // categoria, precio y servicio se releen de la BD y NADA de esos datos se
+    // acepta desde el cliente. Recorre las agendas activas de la categoria
+    // ordenadas por carga del dia (services/asignacionAgendas.js) y asigna la
+    // primera libre dentro de su lock individual (GET_LOCK), el mismo mecanismo
+    // atomico del flujo administrativo: dos pacientes simultaneos nunca comparten
+    // cupo. La disponibilidad presentada en el frontend es solo informativa: la
+    // validacion definitiva vive aqui, y si una agenda se ocupó mientras el
+    // paciente llenaba sus datos se intenta la siguiente. Si ninguna esta libre
+    // responde 409 "conflicto" y el paciente elige otro horario. Tras asegurar la
+    // reserva: registra/identifica al paciente y ejecuta las notificaciones
+    // existentes, ambas etapas protegidas para no invalidar la reserva ya creada.
     static async insertarReservaAtencionController(req, res) {
         try {
             const {
                 id_tarifaProfesional,
-                idCategoriaAtencion,
-                duracionMin: duracionMinFront,
                 fecha,
                 horaInicio,
                 nombre,
@@ -886,52 +1002,48 @@ export default class ReservaPacienteController {
                 email,
             } = req.body;
 
-            const formatoFecha = /^\d{4}-\d{2}-\d{2}$/;
             const formatoHora = /^\d{2}:\d{2}$/;
-
-            if (!formatoFecha.test(String(fecha ?? "")) || !formatoHora.test(String(horaInicio ?? ""))) {
+            if (!id_tarifaProfesional || !esFechaCivilValida(fecha) || !formatoHora.test(String(horaInicio ?? ""))) {
                 return res.status(400).json({ success: false, message: "sindata" });
             }
             if (!nombre?.trim() || !apellido?.trim() || !rut?.trim() || !telefono?.trim()) {
                 return res.status(400).json({ success: false, message: "sindata" });
             }
 
-            // No se permite reservar en fechas pasadas (dia de la clinica, no UTC).
-            const hoyChile = new Intl.DateTimeFormat("en-CA", {
-                timeZone: "America/Santiago",
-                year: "numeric", month: "2-digit", day: "2-digit",
-            }).format(new Date());
+            // No se permite reservar en fechas pasadas ni en dias sin atencion
+            // (domingos: misma regla que el calendario publico y la disponibilidad).
+            const hoyChile = hoyClinica();
             if (fecha < hoyChile) {
                 return res.status(422).json({ success: false, message: "fechaPasada" });
             }
-
-            // Duracion del espacio de ocupacion: la de la tarifa si viene (flujo con
-            // tarifa) o la que el paso 2 calculo por categoria (flujo solo categoria).
-            let duracionMin = null;
-            let idCategoriaReserva = null;
-            let nombrePrestacion = null;
-            if (id_tarifaProfesional) {
-                const claseTarifas = new Tarifas_profesional();
-                const filasTarifa = await claseTarifas.seleccionarTarifaProfesionalPorID(id_tarifaProfesional);
-                if (!Array.isArray(filasTarifa) || filasTarifa.length === 0) {
-                    return res.status(404).json({ success: false, message: "tarifaNoEncontrada" });
-                }
-                duracionMin = Number(filasTarifa[0].duracion_min);
-                idCategoriaReserva = Number(filasTarifa[0].idCategoriaAtencion);
-                nombrePrestacion = null;
-            } else if (idCategoriaAtencion && Number(duracionMinFront) > 0) {
-                duracionMin = Number(duracionMinFront);
-                idCategoriaReserva = Number(idCategoriaAtencion);
-            } else {
-                return res.status(400).json({ success: false, message: "sindata" });
+            if (!esDiaHabil(fecha)) {
+                return res.status(422).json({ success: false, message: "diaNoHabil" });
             }
+
+            // La tarifa es el contrato: la consulta valida que tarifa, categoria y
+            // servicio esten activos y trae duracion, categoria, precio y servicio.
+            const claseTarifas = new Tarifas_profesional();
+            const filasTarifa = await claseTarifas.seleccionarTarifasProfesionalesConNombresPor_id_profesional(id_tarifaProfesional);
+            if (!Array.isArray(filasTarifa) || filasTarifa.length === 0) {
+                return res.status(404).json({ success: false, message: "tarifaNoEncontrada" });
+            }
+            const tarifa = filasTarifa[0];
+            const duracionMin = Number(tarifa.duracion_min);
+            const idCategoriaReserva = Number(tarifa.idCategoriaAtencion);
+            const nombreServicio = tarifa.nombreServicio || `Atencion de categoria ${idCategoriaReserva}`;
+            const montoReserva = String(tarifa.precio ?? "0");
 
             const [h, m] = horaInicio.split(":").map(Number);
             const inicioMin = h * 60 + m;
             const finMin = inicioMin + duracionMin;
-            // Mismo horario que la disponibilidad publica y la agenda del dashboard (08:00-23:00).
-            if (inicioMin < 8 * 60 || finMin > 23 * 60) {
+            // Mismo horario que la disponibilidad publica y la agenda del dashboard (08:00-23:00):
+            // el bloque completo del tratamiento debe caber dentro de la jornada.
+            if (inicioMin < APERTURA_MIN || finMin > CIERRE_MIN) {
                 return res.status(422).json({ success: false, message: "fueraDeHorario" });
+            }
+            // La hora de HOY ya paso (zona de la clinica).
+            if (fecha === hoyChile && inicioMin < minutosActualesClinica()) {
+                return res.status(422).json({ success: false, message: "horaPasada" });
             }
             const horaFinalizacion = `${String(Math.floor(finMin / 60)).padStart(2, "0")}:${String(finMin % 60).padStart(2, "0")}:00`;
 
@@ -941,26 +1053,56 @@ export default class ReservaPacienteController {
                 return res.status(409).json({ success: false, message: "conflicto" });
             }
 
+            // Estrategia de asignacion: balanceo por carga del dia. La agenda con
+            // menos reservas activas esa fecha entra primero; a igualdad, el id
+            // menor. La ocupacion tambien restringe horarios, pero los bloqueos no
+            // cuentan como carga.
+            const ocupacion = await claseProfesionales.seleccionarOcupacionPorCategoriaYFecha(idCategoriaReserva, fecha);
+            const ordenadas = ordenarAgendasPorCarga(agendas, ocupacion);
+
             const claseReservas = new ReservaPacientes();
-            for (const agenda of agendas) {
+            const paciente = {
+                nombrePaciente: nombre.trim(),
+                apellidoPaciente: apellido.trim(),
+                rut: String(rut).replace(/[^a-zA-Z0-9]/g, "").toUpperCase(),
+                tipo_documento: "rut",
+                telefono: telefono.trim(),
+                email: String(email ?? "").trim() || null,
+            };
+
+            for (const agenda of ordenadas) {
                 const intento = await claseReservas.reservarAtencionEnAgenda({
                     id_profesional: agenda.id_profesional,
                     fecha,
                     horaInicio: `${horaInicio}:00`,
                     horaFinalizacion,
-                    nombrePaciente: nombre.trim(),
-                    apellidoPaciente: apellido.trim(),
-                    rut: String(rut).replace(/[^a-zA-Z0-9]/g, "").toUpperCase(),
-                    tipo_documento: "rut",
-                    telefono: telefono.trim(),
-                    email: String(email ?? "").trim() || null,
-                    monto_reserva: "0",
-                    motivo_reserva: nombrePrestacion || `Atencion de categoria ${idCategoriaReserva}`,
-                    id_tarifaProfesional: id_tarifaProfesional || null,
-                    nombre_prestacion: nombrePrestacion,
+                    ...paciente,
+                    monto_reserva: montoReserva,
+                    motivo_reserva: nombreServicio,
+                    id_tarifaProfesional: id_tarifaProfesional,
+                    nombre_prestacion: nombreServicio,
                 });
 
                 if (intento.insertado) {
+                    // La reserva ya está asegurada (lock + validacion + insert
+                    // atomicos sobre la agenda). Paciente y notificaciones van
+                    // protegidos: fallar aqui no puede responder 500, el paciente
+                    // creeria que fallo y volveria a agendar, duplicando la hora.
+                    await registrarPacienteDeReservaAtencion(paciente);
+                    await notificarReservaPorAtencion({
+                        reserva: {
+                            id_reserva: intento.insertId,
+                            fechaInicio: fecha,
+                            fechaFinalizacion: fecha,
+                            horaInicio: `${horaInicio}:00`,
+                            horaFinalizacion,
+                            monto_reserva: montoReserva,
+                            motivo_reserva: nombreServicio,
+                        },
+                        paciente,
+                        agenda,
+                    });
+
                     return res.status(200).json({
                         success: true,
                         message: true,
@@ -970,6 +1112,7 @@ export default class ReservaPacienteController {
                             nombreProfesional: agenda.nombreProfesional,
                             nombreServicio,
                             duracionMin,
+                            montoReserva,
                             fecha,
                             horaInicio,
                         },

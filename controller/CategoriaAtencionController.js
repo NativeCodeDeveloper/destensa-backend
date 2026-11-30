@@ -2,6 +2,8 @@ import CategoriaAtencion from "../model/CategoriaAtencion.js";
 import Profesionales from "../model/Profesionales.js";
 import Tarifas_profesional from "../model/Tarifas_profesional.js";
 import ServiciosProfesionales from "../model/ServiciosProfesionales.js";
+import { esFechaCivilValida } from "../services/camposReserva.js";
+import { horariosDeInicioGrilla, horaAMinutos } from "../services/horarioClinica.js";
 
 
 export default class CategoriaAtencionController {
@@ -227,17 +229,18 @@ export default class CategoriaAtencionController {
         }
     }
 
-    // NICODEX: PASO 2 DEL FLUJO POR ATENCIONES — disponibilidad de una categoria
-    // para una fecha. Recibe { idCategoriaAtencion, fecha, idTarifa }; usa la
-    // duracion_min de la tarifa elegida como espacio de ocupacion y devuelve los
-    // horarios de inicio validos con los cupos libres (agendas de la categoria
-    // sin bloqueo ni reserva que se solape).
+    // NICODEX: PASO 2 DEL FLUJO POR ATENCIONES — disponibilidad CONSOLIDADA de una
+    // categoria para una fecha. Recibe { idCategoriaAtencion, fecha, idTarifa }; el
+    // espacio de ocupacion es la duracion_min de la tarifa elegida (si viene, su
+    // categoria manda sobre la del body) y responde SOLO las horas de inicio con al
+    // menos una agenda libre: { hora, cuposLibres }. Sin duplicados (una fila por
+    // hora de la grilla) y sin exponer profesionales: el paciente no elige agenda,
+    // el backend la asigna al confirmar.
     static async disponibilidadPorFechaController(req, res) {
         try {
             const { idCategoriaAtencion, fecha, idTarifa } = req.body;
 
-            const formatoFecha = /^\d{4}-\d{2}-\d{2}$/;
-            if (!idCategoriaAtencion || !formatoFecha.test(String(fecha ?? ""))) {
+            if (!idCategoriaAtencion || !esFechaCivilValida(fecha)) {
                 return res.status(400).json({ success: false, message: "sindata", data: null });
             }
 
@@ -245,14 +248,16 @@ export default class CategoriaAtencionController {
             // viene tarifa, la mas larga entre las tarifas activas de la categoria.
             const claseTarifas = new Tarifas_profesional();
             let duracionMin = null;
+            let categoria = Number(idCategoriaAtencion);
             if (idTarifa) {
                 const filasTarifa = await claseTarifas.seleccionarTarifaProfesionalPorID(idTarifa);
                 if (Array.isArray(filasTarifa) && filasTarifa.length > 0) {
                     duracionMin = Number(filasTarifa[0].duracion_min);
+                    categoria = Number(filasTarifa[0].idCategoriaAtencion);
                 }
             }
             if (!duracionMin) {
-                duracionMin = await claseTarifas.seleccionarDuracionMaximaPorCategoria(idCategoriaAtencion);
+                duracionMin = await claseTarifas.seleccionarDuracionMaximaPorCategoria(categoria);
             }
             if (!duracionMin) {
                 return res.status(404).json({ success: false, message: "la categoria no tiene tarifas con duracion", data: null });
@@ -260,71 +265,39 @@ export default class CategoriaAtencionController {
 
             // Nombre de la categoria para mostrarlo en los pasos siguientes.
             const claseCategorias = new CategoriaAtencion();
-            const filasCategoria = await claseCategorias.seleccionarCategoriaPorId(idCategoriaAtencion);
+            const filasCategoria = await claseCategorias.seleccionarCategoriaPorId(categoria);
             const nombreCategoria = Array.isArray(filasCategoria) && filasCategoria.length > 0
                 ? filasCategoria[0].descripcionCategoria
                 : null;
 
             const claseProfesionales = new Profesionales();
-            const agendas = await claseProfesionales.seleccionarAgendasPorCategoria(idCategoriaAtencion);
-            const ocupacion = await claseProfesionales.seleccionarOcupacionPorCategoriaYFecha(idCategoriaAtencion, fecha);
+            const agendas = await claseProfesionales.seleccionarAgendasPorCategoria(categoria);
+            const ocupacion = await claseProfesionales.seleccionarOcupacionPorCategoriaYFecha(categoria, fecha);
 
             // Grilla de inicios: cada 30 minutos entre las 08:00 y (23:00 - duracion),
-            // el mismo horario que muestra la agenda del dashboard.
-            // Si la fecha es HOY (zona de la clinica), las horas ya pasadas no se
-            // ofrecen: el inicio debe ser >= la hora actual de Chile.
-            const APERTURA_MIN = 8 * 60;
-            const CIERRE_MIN = 23 * 60;
-            const esHoy = fecha === new Intl.DateTimeFormat("en-CA", {
-                timeZone: "America/Santiago",
-                year: "numeric", month: "2-digit", day: "2-digit",
-            }).format(new Date());
-            let minimoHoy = APERTURA_MIN;
-            if (esHoy) {
-                const ahora = new Intl.DateTimeFormat("en-GB", {
-                    timeZone: "America/Santiago",
-                    hour: "2-digit", minute: "2-digit", hour12: false,
-                }).format(new Date());
-                const [ah, am] = ahora.split(":").map(Number);
-                minimoHoy = Math.max(APERTURA_MIN, ah * 60 + am);
-            }
-            const aMinutos = (hora) => {
-                const [h, m] = String(hora).split(":").map(Number);
-                return h * 60 + m;
-            };
-            const aHora = (minutos) => {
-                const h = String(Math.floor(minutos / 60)).padStart(2, "0");
-                const m = String(minutos % 60).padStart(2, "0");
-                return `${h}:${m}`;
-            };
+            // la misma ventana que dibuja la agenda del dashboard. Domingos y fechas
+            // pasadas no se ofrecen; si la fecha es HOY (zona de la clinica) la
+            // grilla arranca en el siguiente borde de 30 minutos despues de ahora.
+            const horarios = horariosDeInicioGrilla(String(fecha), duracionMin);
 
-            const horarios = [];
-            for (let inicio = minimoHoy; inicio + duracionMin <= CIERRE_MIN; inicio += 30) {
+            const data = [];
+            for (const hora of horarios) {
+                const inicio = horaAMinutos(hora);
                 const fin = inicio + duracionMin;
-                const agendasLibres = agendas.filter((agenda) =>
+                const cuposLibres = agendas.filter((agenda) =>
                     !ocupacion.some((o) =>
                         Number(o.id_profesional) === Number(agenda.id_profesional) &&
-                        aMinutos(o.horaInicio) < fin && aMinutos(o.horaFinalizacion) > inicio
+                        horaAMinutos(o.horaInicio) < fin && horaAMinutos(o.horaFinalizacion) > inicio
                     )
-                );
-                if (agendasLibres.length > 0) {
-                    horarios.push({
-                        hora: aHora(inicio),
-                        cuposLibres: agendasLibres.length,
-                        nombreServicio,
-                        agendasLibres: agendasLibres.map((a) => ({
-                            id_profesional: a.id_profesional,
-                            nombreProfesional: a.nombreProfesional,
-                        })),
-                    });
-                }
+                ).length;
+                if (cuposLibres > 0) data.push({ hora, cuposLibres });
             }
 
             return res.status(200).json({
                 success: true,
                 message: "Disponibilidad calculada",
-                data: horarios,
-                categoria: { idCategoriaAtencion: Number(idCategoriaAtencion), nombreCategoria, duracionMin },
+                data,
+                categoria: { idCategoriaAtencion: categoria, nombreCategoria, duracionMin },
             });
         } catch (error) {
             console.error("[CATEGORIA ATENCION] disponibilidadPorFecha:", error.message);
