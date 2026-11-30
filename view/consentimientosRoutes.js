@@ -2,6 +2,8 @@ import { Router } from "express";
 import { limitePorIp } from "../middleware/limitesTasa.js";
 import ConsentimientosController from "../controller/ConsentimientosController.js";
 import { exigirUsuarioClerk } from "../middleware/exigirUsuarioClerk.js";
+import { limitePorUsuario } from "../middleware/limitesTasa.js";
+import { subirPdfBorrador, manejarErrorArchivo } from "../middleware/limitesArchivos.js";
 
 /* Consentimientos de la reserva pública (docs/firma/02 §7).
  * Las dos primeras rutas son PÚBLICAS (el paciente aún no tiene cuenta) y por eso
@@ -20,5 +22,8 @@ router.post("/listarPorPaciente", exigirUsuarioClerk, ConsentimientosController.
 router.post("/descargarAceptacion", exigirUsuarioClerk, ConsentimientosController.descargarAceptacion);
 router.post("/enviarAceptacionCorreo", exigirUsuarioClerk, ConsentimientosController.enviarAceptacionCorreo);
 router.post("/revocarAceptacion", exigirUsuarioClerk, ConsentimientosController.revocarAceptacion);
+// Consentimiento informado sin firma electrónica: envío del PDF por correo.
+router.post("/enviarPdfCorreo", exigirUsuarioClerk, limitePorUsuario(10, 20),
+    subirPdfBorrador.single("pdf"), manejarErrorArchivo, ConsentimientosController.enviarPdfCorreo);
 
 export default router;

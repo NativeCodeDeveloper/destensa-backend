@@ -12,7 +12,7 @@ import { interpolarPlantilla, enmascararCorreo, CORREO_VALIDO } from "../service
 import { registrarEvento } from "../services/firma/cadenaEvidencia.js";
 import { registrarAcceso } from "../services/firma/bitacora.js";
 import { generarConstancia } from "../services/firma/constanciaConsentimiento.js";
-import { enviarCorreo, htmlConstancias } from "../services/firma/correoFirma.js";
+import { enviarCorreo, htmlConstancias, htmlConsentimientoInformado } from "../services/firma/correoFirma.js";
 import { esAdministrador, esRolClinico } from "../services/firma/roles.js";
 import { construirKeyPrivada, subirArchivo, eliminarArchivoR2, generarUrlDescarga, descargarArchivoComoBuffer } from "../services/r2Storage.js";
 
@@ -249,6 +249,35 @@ export default class ConsentimientosController {
             return res.status(200).json({ message: true, enviadoA: enmascararCorreo(aceptacion.paciente_correo) });
         } catch (error) {
             console.error("[CONSENTIMIENTOS] enviarAceptacionCorreo:", error.message);
+            return res.status(500).json({ message: "serverError" });
+        }
+    }
+
+    // POST /consentimientos/enviarPdfCorreo (auth, rol clínico, multipart: pdf + correo)
+    // Consentimiento informado SIN firma electrónica: el dashboard genera el PDF y
+    // aquí solo se envía tal cual al correo indicado. No firma, no pide código OTP
+    // ni guarda el documento.
+    static async enviarPdfCorreo(req, res) {
+        try {
+            if (!esRolClinico(req.usuario)) return res.status(403).json({ message: "sinPermiso" });
+            const correo = String(req.body?.correo ?? "").trim();
+            const nombrePaciente = String(req.body?.nombrePaciente ?? "").trim().slice(0, 120);
+            if (!CORREO_VALIDO.test(correo)) return res.status(422).json({ message: "correoInvalido" });
+
+            const pdf = req.file?.buffer;
+            if (!pdf || pdf.subarray(0, 5).toString("latin1") !== "%PDF-") return res.status(400).json({ message: "archivoInvalido" });
+
+            const empresa = await datosEmpresa();
+            const enviado = await enviarCorreo({
+                empresa, para: correo, nombre: nombrePaciente,
+                asunto: `Tu consentimiento informado - ${empresa.empresaNombre || "Centro de salud"}`,
+                html: htmlConsentimientoInformado({ empresa, nombrePaciente }),
+                adjuntos: [{ nombre: "consentimiento-informado.pdf", contenido: pdf }],
+            });
+            if (!enviado) return res.status(503).json({ message: "servicioOcupado" });
+            return res.status(200).json({ message: true, enviadoA: enmascararCorreo(correo) });
+        } catch (error) {
+            console.error("[CONSENTIMIENTOS] enviarPdfCorreo:", error.message);
             return res.status(500).json({ message: "serverError" });
         }
     }

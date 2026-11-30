@@ -929,7 +929,8 @@ export default class ReservaPacienteController {
             const [h, m] = horaInicio.split(":").map(Number);
             const inicioMin = h * 60 + m;
             const finMin = inicioMin + duracionMin;
-            if (inicioMin < 6 * 60 || finMin > 23 * 60) {
+            // Mismo horario que la disponibilidad publica y la agenda del dashboard (08:00-23:00).
+            if (inicioMin < 8 * 60 || finMin > 23 * 60) {
                 return res.status(422).json({ success: false, message: "fueraDeHorario" });
             }
             const horaFinalizacion = `${String(Math.floor(finMin / 60)).padStart(2, "0")}:${String(finMin % 60).padStart(2, "0")}:00`;

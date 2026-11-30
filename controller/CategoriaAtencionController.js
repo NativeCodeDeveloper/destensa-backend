@@ -269,10 +269,11 @@ export default class CategoriaAtencionController {
             const agendas = await claseProfesionales.seleccionarAgendasPorCategoria(idCategoriaAtencion);
             const ocupacion = await claseProfesionales.seleccionarOcupacionPorCategoriaYFecha(idCategoriaAtencion, fecha);
 
-            // Grilla de inicios: cada 30 minutos entre las 06:00 y (23:00 - duracion).
+            // Grilla de inicios: cada 30 minutos entre las 08:00 y (23:00 - duracion),
+            // el mismo horario que muestra la agenda del dashboard.
             // Si la fecha es HOY (zona de la clinica), las horas ya pasadas no se
             // ofrecen: el inicio debe ser >= la hora actual de Chile.
-            const APERTURA_MIN = 6 * 60;
+            const APERTURA_MIN = 8 * 60;
             const CIERRE_MIN = 23 * 60;
             const esHoy = fecha === new Intl.DateTimeFormat("en-CA", {
                 timeZone: "America/Santiago",

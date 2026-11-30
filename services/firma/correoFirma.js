@@ -84,6 +84,20 @@ export function htmlConstancias({ empresa, nombrePaciente }) {
     });
 }
 
+/** Consentimiento informado sin firma electrónica: el PDF va adjunto para leerlo,
+ *  imprimirlo o guardarlo. Sin nombre del procedimiento (minimización). */
+export function htmlConsentimientoInformado({ empresa, nombrePaciente }) {
+    return construirCorreoBase({
+        eyebrow: empresa?.empresaNombre,
+        titulo: "Tu consentimiento informado",
+        introHtml: `<p style="margin:0;">Hola${nombrePaciente ? ` <strong>${escapar(nombrePaciente)}</strong>` : ""}:</p>`,
+        contenidoHtml: `
+            ${parrafo("Adjuntamos en PDF el consentimiento informado de tu atención, para que lo leas con calma y lo guardes.")}
+            ${nota(`Si tienes dudas sobre su contenido, escríbenos a ${escapar(empresa?.contactoEmail || "el centro")} antes de tu atención.`)}`,
+        nombreEmpresa: empresa?.empresaNombre,
+    });
+}
+
 /** Código OTP para aceptar un consentimiento informado. Sin nombre del procedimiento. */
 export function htmlCodigoOtp({ empresa, codigo }) {
     return construirCorreoBase({
