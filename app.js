@@ -67,6 +67,7 @@ import { revisarVencimientos } from "./services/firma/vencimientoDocumentos.js";
 import telemedicinaRoutes from "./view/telemedicinaRoutes.js";
 import { exigirSesionClerk } from "./middleware/exigirSesionClerk.js";
 import DataBase from "./config/Database.js";
+import categoriaAtencionRoutes from "./view/categoriaAtencionRoutes.js";
 
 
 
@@ -145,6 +146,7 @@ app.use("/detalleCotizacion", exigirSesionClerk, detalleCotizaciones);
 app.use("/envioCotizacionCorreo", exigirSesionClerk, envioCotizacionRoutes);
 app.use("/notificaciones", exigirSesionClerk, notificacionesPushRoutes);
 app.use("/telemedicina", telemedicinaRoutes);
+app.use("/categoriasAtencion", categoriaAtencionRoutes)
 
 
 app.use("/health-metrics", healthMetricsRoutes);

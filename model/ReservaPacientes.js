@@ -94,6 +94,12 @@ export default class ReservaPacientes {
         }
     }
 
+    // NICODEX / DECISIÓN DE NEGOCIO PENDIENTE: esta validación solo excluye
+    // estadoReserva = 'cancelada'. Una reserva marcada "anulada" (o "no asiste")
+    // SIGUE ocupando su horario: el slot queda consumido aunque la atención no
+    // se realice. Hoy es un comportamiento implícito, no una decisión tomada.
+    // Si el negocio define que anular debe liberar la hora, agregar esa condición
+    // a la exclusión (y revisar actualizarReservacion, que es quien la marca).
     async validarDisponibilidadEnConexion(connection, fechaInicio, horaInicio, fechaFinalizacion, horaFinalizacion, id_profesional, id_reservaExcluir = null) {
         const query = `
       SELECT COUNT(*) AS cnt FROM (
@@ -631,6 +637,55 @@ reservaPacientes.preference_id = ?`;
             GROUP BY COALESCE(NULLIF(prevision, ''), ?)`;
         const params = [VALOR_NO_INDICADO, fechaInicio, fechaFinalizacion, VALOR_NO_INDICADO];
         return await conexion.ejecutarQuery(query, params);
+    }
+
+    // NICODEX: reserva por ATENCION en el modelo nuevo (el paciente no elige
+    // profesional). Toma el lock de UNA agenda candidata, valida el rango
+    // [horaInicio, horaInicio + duracionMin] y si esta libre inserta la reserva
+    // referenciando la tarifa. El controller itera las agendas candidatas: la
+    // primera que acepta queda asignada; si ninguna esta libre responde conflicto.
+    async reservarAtencionEnAgenda({ id_profesional, fecha, horaInicio, horaFinalizacion, nombrePaciente, apellidoPaciente, rut, tipo_documento, telefono, email, monto_reserva, motivo_reserva, id_tarifaProfesional, nombre_prestacion }) {
+        const { connection, lockKey } = await this.obtenerConexionConBloqueoAgenda(id_profesional);
+
+        try {
+            const disponible = await this.validarDisponibilidadEnConexion(
+                connection,
+                fecha,
+                horaInicio,
+                fecha,
+                horaFinalizacion,
+                id_profesional
+            );
+
+            if (!disponible) return { insertado: false };
+
+            const query = "INSERT INTO reservaPacientes (nombrePaciente, apellidoPaciente, rut, tipo_documento, telefono, email, fechaInicio, horaInicio, fechaFinalizacion, horaFinalizacion, monto_reserva, motivo_reserva, estadoReserva, id_profesional, prevision, comentario, id_tarifaProfesional, nombre_prestacion) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+            const params = [
+                nombrePaciente ?? "NO INDICADO",
+                apellidoPaciente ?? "NO INDICADO",
+                rut ?? "RUTDESCONOCIDO",
+                tipo_documento ?? "rut",
+                telefono ?? "NO INDICADO",
+                email || null,
+                fecha,
+                horaInicio,
+                fecha,
+                horaFinalizacion,
+                monto_reserva || "0",
+                motivo_reserva || nombre_prestacion || "Atencion",
+                "reservada",
+                id_profesional,
+                "No indicado",
+                "No indicado",
+                id_tarifaProfesional,
+                nombre_prestacion || null,
+            ];
+            const [resultado] = await connection.query(query, params);
+
+            return { insertado: true, insertId: resultado.insertId };
+        } finally {
+            await this.liberarConexionConBloqueoAgenda(connection, lockKey);
+        }
     }
 
 }

@@ -1,0 +1,82 @@
+@baseUrl = http://localhost:3010
+
+### ============================================================
+### POST /categoriasAtencion/insertar
+### ============================================================
+
+### Caso 1: Insertar categoria - Valido
+POST {{baseUrl}}/categoriasAtencion/insertar
+Content-Type: application/json
+
+{
+    "descripcionCategoria": "Categoria de salud"
+}
+
+### Caso 2: Insertar categoria - Invalido (no se envia descripcionCategoria)
+POST {{baseUrl}}/categoriasAtencion/insertar
+Content-Type: application/json
+
+{
+}
+
+### ============================================================
+### POST /categoriasAtencion/seleccionarTodos
+### ============================================================
+
+### Caso 3: Seleccionar todas las categorias de atencion
+GET {{baseUrl}}/categoriasAtencion/seleccionarTodos
+Content-Type: application/json
+
+{
+}
+
+### ============================================================
+### POST /categoriasAtencion/seleccionarPorId
+### ============================================================
+
+### Caso 4: Seleccionar categoria por id - Valido
+POST {{baseUrl}}/categoriasAtencion/seleccionarPorId
+Content-Type: application/json
+
+{
+    "idCategoriaAtencion": 1
+}
+
+### Caso 5: Seleccionar categoria por id - Invalido (no se envia idCategoriaAtencion)
+POST {{baseUrl}}/categoriasAtencion/seleccionarPorId
+Content-Type: application/json
+
+{
+}
+
+### ============================================================
+### POST /categoriasAtencion/actualizar
+### ============================================================
+
+### Caso 6: Actualizar categoria - Valido
+POST {{baseUrl}}/categoriasAtencion/actualizar
+Content-Type: application/json
+
+{
+    "idCategoriaAtencion": 1,
+    "descripcionCategoria": "Categoria de salud actualizada"
+}
+
+### Caso 7: Actualizar categoria - Invalido (faltan datos)
+POST {{baseUrl}}/categoriasAtencion/actualizar
+Content-Type: application/json
+
+{
+}
+
+### ============================================================
+### POST /categoriasAtencion/eliminar
+### ============================================================
+
+### Caso 8: Eliminar categoria - Valido
+POST {{baseUrl}}/categoriasAtencion/eliminar
+Content-Type: application/json
+
+{
+    "idCategoriaAtencion": 1
+}

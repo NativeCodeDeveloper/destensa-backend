@@ -1,5 +1,4 @@
 import Profesionales from '../model/Profesionales.js';
-import { CODIGO_CATEGORIA_INVALIDA, SIN_CAMBIO, normalizarCategoriaProfesional } from '../services/categoriaProfesional.js';
 // FIRMA: validación de RUT, foto y N° de registro de la Superintendencia de Salud.
 import { rutValido } from "../services/firma/rut.js";
 import { declararRegistroSis } from "./RegistroSisController.js";
@@ -9,11 +8,6 @@ import { CAMPOS_PUBLICOS, soloCampos } from "../services/camposPublicos.js";
 // personal (req.sesionClerk, de sesionSiLaHay) todo. Los usos internos del modelo
 // (autor de la ficha, correos) siguen leyendo todas las columnas.
 const segunQuienPregunta = (req, filas) => (req.sesionClerk ? filas : soloCampos(filas, CAMPOS_PUBLICOS.profesional));
-
-// Categoría: undefined = no vino (se conserva al editar); lanza CATEGORIA_INVALIDA si no sirve
-function leerCategoria(body) {
-    return normalizarCategoriaProfesional(body?.categoriaProfesional);
-}
 
 // FIRMA: imagenProfesional es el id de Cloudflare Images (POST /cloudflare/subirimagenes).
 // "" quita la foto (se guarda NULL); undefined no la toca.
@@ -50,29 +44,25 @@ export default class ProfesionalesController {
                 correoContacto,
                 numeroTelefono,
                 rutProfesional,
-                imagenProfesional,
-                registro_sis_numero
+                idCategoriaAtencion
             } = req.body;
 
-            // Sin req.body: trae RUT, teléfono y correo (Ley 21.719). Solo qué operación y quién.
-            console.log(`[profesionales] ${req.path} · usuario=${req.sesionClerk?.sub ?? "sin-sesion"}`);
-
-            if (!nombreProfesional || !descripcionProfesional || !correoContacto || !numeroTelefono || !rutProfesional ) {
+            if(nombreProfesional===null || nombreProfesional === undefined || nombreProfesional ===""){
                 return res.status(400).json({ message: "sindata" });
             }
-            if (!rutValido(rutProfesional)) return res.status(422).json({ message: "rutInvalido" });
-            const imagen = normalizarImagen(imagenProfesional);
-            if (!imagen.ok) return res.status(422).json({ message: "archivoInvalido" });
-            const numeroSis = String(registro_sis_numero ?? "").trim();
-            if (numeroSis && !/^\d{1,10}$/.test(numeroSis)) return res.status(422).json({ message: "datoinvalido" });
 
-            let categoriaProfesional;
-            try {
-                categoriaProfesional = leerCategoria(req.body);
-            } catch (error) {
-                if (error.code === CODIGO_CATEGORIA_INVALIDA) return res.status(400).json({ message: "categoria-invalida" });
-                throw error;
+            if(correoContacto===null || correoContacto === undefined || correoContacto ===""){
+                return res.status(400).json({ message: "sindata" });
             }
+
+            if(numeroTelefono===null || numeroTelefono === undefined || numeroTelefono ===""){
+                return res.status(400).json({ message: "sindata" });
+            }
+
+            if(rutProfesional===null || rutProfesional === undefined || rutProfesional ===""){
+                return res.status(400).json({ message: "sindata" });
+            }
+
 
             const profesionalClass = new Profesionales();
             const resultado = await profesionalClass.insertarProfesionalModel(
@@ -81,19 +71,17 @@ export default class ProfesionalesController {
                 correoContacto,
                 numeroTelefono,
                 rutProfesional,
-                categoriaProfesional === SIN_CAMBIO ? null : categoriaProfesional,
-                imagen.valor ?? null
+                idCategoriaAtencion
             );
+
             if (resultado.affectedRows > 0) {
-                // FIRMA: el N° de registro queda "declarado" y con su evento de evidencia.
-                // Si esto falla, el profesional igual quedó creado: se puede declarar después.
-                if (numeroSis) {
-                    await declararRegistroSis({ id_profesional: resultado.insertId, numero: numeroSis, usuario: req.usuario, contexto: { ip: req.ip, userAgent: req.get("user-agent") } })
-                        .catch((error) => console.error("[FIRMA] registro SIS al crear profesional:", error.message));
-                }
-                res.status(200).json({ message: true });
-            }else {
-                res.status(500).json({ message: false });
+                return res.status(200).json({
+                    message: "Profesional agregado correctamente"
+                });
+            } else {
+                return res.status(400).json({
+                    message: "Error al agregar profesional"
+                });
             }
         }catch (error) {
             // No se devuelve el error al cliente: puede traer SQL o datos del profesional.
@@ -112,14 +100,14 @@ export default class ProfesionalesController {
                 numeroTelefono,
                 rutProfesional,
                 id_profesional,
-                imagenProfesional
+                imagenProfesional,
+                idCategoriaAtencion
             } = req.body;
 
             // Sin req.body: trae RUT, teléfono y correo (Ley 21.719). Solo qué operación y quién.
             console.log(`[profesionales] ${req.path} · usuario=${req.sesionClerk?.sub ?? "sin-sesion"}`);
 
             if (!nombreProfesional ||
-                !descripcionProfesional ||
                 !id_profesional  ||
                 !correoContacto ||
                 !numeroTelefono ||
@@ -130,12 +118,10 @@ export default class ProfesionalesController {
             const imagen = normalizarImagen(imagenProfesional);
             if (!imagen.ok) return res.status(422).json({ message: "archivoInvalido" });
 
-            let categoriaProfesional;
-            try {
-                categoriaProfesional = leerCategoria(req.body);
-            } catch (error) {
-                if (error.code === CODIGO_CATEGORIA_INVALIDA) return res.status(400).json({ message: "categoria-invalida" });
-                throw error;
+            // Categoria de atencion: id de la tabla categoriaAtencion. Si no viene, se conserva la guardada.
+            const idCategoria = idCategoriaAtencion ? Number(idCategoriaAtencion) : undefined;
+            if (idCategoriaAtencion && (!Number.isInteger(idCategoria) || idCategoria <= 0)) {
+                return res.status(422).json({ message: "datoinvalido" });
             }
 
             const profesionalClass = new Profesionales();
@@ -146,8 +132,8 @@ export default class ProfesionalesController {
                 numeroTelefono,
                 rutProfesional,
                 id_profesional,
-                categoriaProfesional === SIN_CAMBIO ? undefined : categoriaProfesional,
-                imagen.valor
+                imagen.valor,
+                idCategoria
             );
 
             if (resultado.affectedRows > 0) {

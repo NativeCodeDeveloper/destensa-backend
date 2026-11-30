@@ -4,59 +4,64 @@ import DataBase from "../config/Database.js";
 // la ubicación del certificado SIS en R2 (registro_sis_certificado_key) y quién lo
 // verificó, que no deben salir en una respuesta (los listados son públicos).
 // firma_estado: "activa" | "ninguna", calculado sin exponer datos de la firma.
+// categoriaProfesional sale del join con categoriaAtencion (el nombre de la
+// categoria de atencion de la agenda); si no tiene categoria queda NULL.
 const COLUMNAS_PUBLICAS = `
-    p.id_profesional, p.nombreProfesional, p.descripcionProfesional, p.categoriaProfesional,
+    p.id_profesional, p.nombreProfesional, p.descripcionProfesional,
+    c.descripcionCategoria AS categoriaProfesional,
+    p.idCategoriaAtencion,
     p.imagenProfesional, p.estado_Profesional, p.correo_profesional, p.correoContacto,
     p.numeroTelefono, p.rutProfesional, p.usuarioAsignadoClerk,
     p.registro_sis_numero, p.registro_sis_estado,
     IF(EXISTS (SELECT 1 FROM profesional_firma f WHERE f.id_profesional = p.id_profesional AND f.estado = 'activa'),
        'activa', 'ninguna') AS firma_estado`;
 
+
+
 export default class Profesionales {
 
     constructor() {
     }
 
+
+
+
     async insertarProfesionalModel(
-    nombreProfesional,
-    descripcionProfesional,
-    correoContacto,
-    numeroTelefono,
-    rutProfesional,
-    categoriaProfesional = null,
-    imagenProfesional = null,
+        nombreProfesional,
+        descripcionProfesional,
+        correoContacto,
+        numeroTelefono,
+        rutProfesional,
+        idCategoriaAtencion
     ) {
         try {
             const conexion = DataBase.getInstance();
+
             const query = `
-            INSERT INTO profesionales (        
-            nombreProfesional,
-            descripcionProfesional,
-            categoriaProfesional,
-            correoContacto,
-            numeroTelefono,
-            rutProfesional,
-            imagenProfesional)
-            VALUES (?,?,?,?,?,?,?)`;
+            INSERT INTO profesionales (
+                nombreProfesional,
+                descripcionProfesional,
+                idCategoriaAtencion,
+                correoContacto,
+                numeroTelefono,
+                rutProfesional
+            )
+            VALUES (?,?,?,?,?,?)`;
 
             const params = [
                 nombreProfesional,
                 descripcionProfesional,
-                categoriaProfesional,
+                idCategoriaAtencion,
                 correoContacto,
                 numeroTelefono,
-                rutProfesional,
-                imagenProfesional
+                rutProfesional
             ];
 
             const resultado = await conexion.ejecutarQuery(query, params);
 
-            if (resultado) {
-                return resultado;
-            }else {
-                return resultado;
-            }
-        }catch (error) {
+            return resultado;
+
+        } catch (error) {
             throw error;
         }
     }
@@ -72,23 +77,23 @@ export default class Profesionales {
         numeroTelefono,
         rutProfesional,
         id_profesional,
-        categoriaProfesional = undefined,
-        imagenProfesional = undefined
+        imagenProfesional = undefined,
+        idCategoriaAtencion = undefined
     ) {
         try {
 
             const conexion = DataBase.getInstance();
 
-            // categoriaProfesional === undefined → no vino en la petición: se conserva lo guardado
-            const conCategoria = categoriaProfesional !== undefined;
             // FIRMA: imagenProfesional === undefined → no vino: se conserva la foto guardada
             const conImagen = imagenProfesional !== undefined;
+            // idCategoriaAtencion === undefined → no vino: se conserva la categoria guardada
+            const conCategoriaId = idCategoriaAtencion !== undefined;
 
             const query = `
-            UPDATE profesionales SET        
+            UPDATE profesionales SET
             nombreProfesional = ?,
             descripcionProfesional = ?,
-            ${conCategoria ? "categoriaProfesional = ?," : ""}
+            ${conCategoriaId ? "idCategoriaAtencion = ?," : ""}
             correoContacto = ?,
             numeroTelefono = ?,
             rutProfesional = ?${conImagen ? ",\n            imagenProfesional = ?" : ""}
@@ -97,7 +102,7 @@ export default class Profesionales {
             const params = [
                 nombreProfesional,
                 descripcionProfesional,
-                ...(conCategoria ? [categoriaProfesional] : []),
+                ...(conCategoriaId ? [idCategoriaAtencion] : []),
                 correoContacto,
                 numeroTelefono,
                 rutProfesional,
@@ -143,7 +148,9 @@ export default class Profesionales {
     async seleccionarProfesionalPorID(id_profesional) {
         try {
             const conexion = DataBase.getInstance();
-            const query = `SELECT ${COLUMNAS_PUBLICAS} FROM profesionales p WHERE p.id_profesional = ? AND p.estado_Profesional <> 0`;
+            const query = `SELECT ${COLUMNAS_PUBLICAS} FROM profesionales p
+            LEFT JOIN categoriaAtencion c ON c.idCategoriaAtencion = p.idCategoriaAtencion
+            WHERE p.id_profesional = ? AND p.estado_Profesional <> 0`;
             const params = [id_profesional];
             const resultado = await conexion.ejecutarQuery(query, params);
             if (resultado) {
@@ -180,7 +187,9 @@ export default class Profesionales {
     async seleccionarProfesionales() {
         try {
             const conexion = DataBase.getInstance();
-            const query = `SELECT ${COLUMNAS_PUBLICAS} FROM profesionales p WHERE p.estado_Profesional <> 0`;
+            const query = `SELECT ${COLUMNAS_PUBLICAS} FROM profesionales p
+            LEFT JOIN categoriaAtencion c ON c.idCategoriaAtencion = p.idCategoriaAtencion
+            WHERE p.estado_Profesional <> 0`;
             const resultado = await conexion.ejecutarQuery(query);
             if(resultado) {
                 return resultado;
@@ -189,6 +198,63 @@ export default class Profesionales {
             }
         }catch (error) {
             throw  error;
+        }
+    }
+
+
+    // NICODEX: paso 2 del flujo por atenciones — agendas activas de una categoria.
+    // La reserva publica consulta su disponibilidad solo contra estas agendas.
+    async seleccionarAgendasPorCategoria(idCategoriaAtencion) {
+        try {
+            const conexion = DataBase.getInstance();
+            const query = `
+            SELECT p.id_profesional, p.nombreProfesional
+            FROM profesionales p
+            WHERE p.idCategoriaAtencion = ?
+              AND p.estado_Profesional <> 0
+            ORDER BY p.id_profesional`;
+            return await conexion.ejecutarQuery(query, [idCategoriaAtencion]);
+        } catch (error) {
+            throw error;
+        }
+    }
+
+    // NICODEX: paso 2 del flujo por atenciones — ocupacion (reservas activas +
+    // bloqueos) de las agendas de una categoria para una fecha dada. La lista de
+    // agendas libres por hora es el COMPLEMENTO de esta ocupacion.
+    // Mismos criterios que validarDisponibilidadEnConexion (ReservaPacientes.js):
+    // estadoPeticion IN (1,3), estadoReserva <> 'cancelada', bloqueos vigentes,
+    // y reservas multidia (fechaInicio <= fecha <= fechaFinalizacion).
+    async seleccionarOcupacionPorCategoriaYFecha(idCategoriaAtencion, fecha) {
+        try {
+            const conexion = DataBase.getInstance();
+            const query = `
+            SELECT r.id_profesional AS id_profesional,
+                   r.horaInicio AS horaInicio,
+                   r.horaFinalizacion AS horaFinalizacion
+            FROM reservaPacientes r
+            INNER JOIN profesionales p ON p.id_profesional = r.id_profesional
+            WHERE p.idCategoriaAtencion = ?
+              AND p.estado_Profesional <> 0
+              AND r.estadoPeticion IN (1, 3)
+              AND r.estadoReserva <> 'cancelada'
+              AND r.fechaInicio <= ?
+              AND r.fechaFinalizacion >= ?
+            UNION ALL
+            SELECT b.id_profesional AS id_profesional,
+                   b.horaInicio AS horaInicio,
+                   b.horaFinalizacion AS horaFinalizacion
+            FROM bloqueoAgenda b
+            INNER JOIN profesionales p ON p.id_profesional = b.id_profesional
+            WHERE p.idCategoriaAtencion = ?
+              AND p.estado_Profesional <> 0
+              AND b.estado_bloqueoAgenda <> 0
+              AND b.fechaInicio <= ?
+              AND b.fechaFinalizacion >= ?`;
+            const params = [idCategoriaAtencion, fecha, fecha, idCategoriaAtencion, fecha, fecha];
+            return await conexion.ejecutarQuery(query, params);
+        } catch (error) {
+            throw error;
         }
     }
 

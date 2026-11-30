@@ -1,10 +1,11 @@
 import { vincularAceptacionConReserva } from "./ConsentimientosController.js";
 import ReservaPacientes from "../model/ReservaPacientes.js";
+import Profesionales from "../model/Profesionales.js";
+import Tarifas_profesional from "../model/Tarifas_profesional.js";
 import Pacientes from "../model/Pacientes.js";
 import NotificacionAgendamiento from "../services/notificacionAgendamiento.js";
 import { notificacionAgendamiento, notificacionActualizacionAgendamiento } from "../services/notificacionWhatsApp.js";
 import enviarCorreoProfesionales from "../services/correoNotificacionProfesionales.js";
-import Profesionales from "../model/Profesionales.js";
 import enviarCorreoProfesionalesActualizacion from "../services/correoActualizacionProfesional.js";
 import {
     leerCamposOpcionalesReserva,
@@ -505,24 +506,34 @@ export default class ReservaPacienteController {
                     console.error("[WSP] Error:", err.message);
                 });
 
-                const claseProfesionales = new Profesionales();
-                const correoEnArray = await claseProfesionales.seleccionarCorreoEspecificoPorProfesional(id_profesional);
-                const correoDelProfesional = correoEnArray[0].correoContacto;
-                // El nombre del profesional se toma de la base y solo se usa el del body
-                // como respaldo: el front no siempre lo envia y el correo llegaba sin el.
-                const nombreProfesionalCorreo = correoEnArray[0].nombreProfesional || nombreProfesional;
-                let nombreDelPaciente = nombrePaciente + " " + apellidoPaciente;
+                // NICODEX: la reserva YA quedó creada arriba. Una falla al notificar al
+                // profesional (agenda inexistente, sin correo, servicio de mail caido)
+                // no debe devolver 500: el usuario creeria que fallo y volveria a
+                // agendar, duplicando la hora. La notificacion va protegida.
+                try {
+                    const claseProfesionales = new Profesionales();
+                    const correoEnArray = await claseProfesionales.seleccionarCorreoEspecificoPorProfesional(id_profesional);
+                    const correoDelProfesional = correoEnArray?.[0]?.correoContacto;
+                    // El nombre del profesional se toma de la base y solo se usa el del body
+                    // como respaldo: el front no siempre lo envia y el correo llegaba sin el.
+                    const nombreProfesionalCorreo = correoEnArray?.[0]?.nombreProfesional || nombreProfesional;
+                    let nombreDelPaciente = nombrePaciente + " " + apellidoPaciente;
 
-                enviarCorreoProfesionales(
-                    correoDelProfesional,
-                    nombreProfesionalCorreo,
-                    nombreDelPaciente,
-                    fechaInicio,
-                    horaInicio,
-                    { id_reserva: resultadoQuery.insertId, nombrePaciente, apellidoPaciente, fechaFinalizacion, horaFinalizacion }
-                    ).catch(err => {
-                    console.error("[MAIL] Error:", err.message);
-                });
+                    if (correoDelProfesional) {
+                        enviarCorreoProfesionales(
+                            correoDelProfesional,
+                            nombreProfesionalCorreo,
+                            nombreDelPaciente,
+                            fechaInicio,
+                            horaInicio,
+                            { id_reserva: resultadoQuery.insertId, nombrePaciente, apellidoPaciente, fechaFinalizacion, horaFinalizacion }
+                            ).catch(err => {
+                            console.error("[MAIL] Error:", err.message);
+                        });
+                    }
+                } catch (error) {
+                    console.error("[RESERVAS] Notificacion al profesional fallo (la reserva ya quedó creada):", error.message);
+                }
                 return res.status(200).send({message: true})
             } else {
                 return res.status(200).send({message: false})
@@ -850,6 +861,125 @@ export default class ReservaPacienteController {
         } catch (error) {
             console.error(error);
             return res.status(500).send({message: 'error'});
+        }
+    }
+
+    // NICODEX: PASO FINAL DEL FLUJO POR ATENCIONES (paciente anonimo, sin eleccion
+    // de profesional). Recibe { id_tarifaProfesional, fecha, horaInicio, nombre,
+    // apellido, rut, telefono, email }; busca la duracion de la tarifa, recorre las
+    // agendas activas de su categoria de atencion y asigna la PRIMERA libre dentro
+    // de su lock individual (GET_LOCK). Si ninguna esta libre responde 409
+    // "conflicto". Responde con la agenda asignada para que el paso de confirmacion
+    // muestre el lugar de atencion real.
+    static async insertarReservaAtencionController(req, res) {
+        try {
+            const {
+                id_tarifaProfesional,
+                idCategoriaAtencion,
+                duracionMin: duracionMinFront,
+                fecha,
+                horaInicio,
+                nombre,
+                apellido,
+                rut,
+                telefono,
+                email,
+            } = req.body;
+
+            const formatoFecha = /^\d{4}-\d{2}-\d{2}$/;
+            const formatoHora = /^\d{2}:\d{2}$/;
+
+            if (!formatoFecha.test(String(fecha ?? "")) || !formatoHora.test(String(horaInicio ?? ""))) {
+                return res.status(400).json({ success: false, message: "sindata" });
+            }
+            if (!nombre?.trim() || !apellido?.trim() || !rut?.trim() || !telefono?.trim()) {
+                return res.status(400).json({ success: false, message: "sindata" });
+            }
+
+            // No se permite reservar en fechas pasadas (dia de la clinica, no UTC).
+            const hoyChile = new Intl.DateTimeFormat("en-CA", {
+                timeZone: "America/Santiago",
+                year: "numeric", month: "2-digit", day: "2-digit",
+            }).format(new Date());
+            if (fecha < hoyChile) {
+                return res.status(422).json({ success: false, message: "fechaPasada" });
+            }
+
+            // Duracion del espacio de ocupacion: la de la tarifa si viene (flujo con
+            // tarifa) o la que el paso 2 calculo por categoria (flujo solo categoria).
+            let duracionMin = null;
+            let idCategoriaReserva = null;
+            let nombrePrestacion = null;
+            if (id_tarifaProfesional) {
+                const claseTarifas = new Tarifas_profesional();
+                const filasTarifa = await claseTarifas.seleccionarTarifaProfesionalPorID(id_tarifaProfesional);
+                if (!Array.isArray(filasTarifa) || filasTarifa.length === 0) {
+                    return res.status(404).json({ success: false, message: "tarifaNoEncontrada" });
+                }
+                duracionMin = Number(filasTarifa[0].duracion_min);
+                idCategoriaReserva = Number(filasTarifa[0].idCategoriaAtencion);
+                nombrePrestacion = null;
+            } else if (idCategoriaAtencion && Number(duracionMinFront) > 0) {
+                duracionMin = Number(duracionMinFront);
+                idCategoriaReserva = Number(idCategoriaAtencion);
+            } else {
+                return res.status(400).json({ success: false, message: "sindata" });
+            }
+
+            const [h, m] = horaInicio.split(":").map(Number);
+            const inicioMin = h * 60 + m;
+            const finMin = inicioMin + duracionMin;
+            if (inicioMin < 6 * 60 || finMin > 23 * 60) {
+                return res.status(422).json({ success: false, message: "fueraDeHorario" });
+            }
+            const horaFinalizacion = `${String(Math.floor(finMin / 60)).padStart(2, "0")}:${String(finMin % 60).padStart(2, "0")}:00`;
+
+            const claseProfesionales = new Profesionales();
+            const agendas = await claseProfesionales.seleccionarAgendasPorCategoria(idCategoriaReserva);
+            if (!Array.isArray(agendas) || agendas.length === 0) {
+                return res.status(409).json({ success: false, message: "conflicto" });
+            }
+
+            const claseReservas = new ReservaPacientes();
+            for (const agenda of agendas) {
+                const intento = await claseReservas.reservarAtencionEnAgenda({
+                    id_profesional: agenda.id_profesional,
+                    fecha,
+                    horaInicio: `${horaInicio}:00`,
+                    horaFinalizacion,
+                    nombrePaciente: nombre.trim(),
+                    apellidoPaciente: apellido.trim(),
+                    rut: String(rut).replace(/[^a-zA-Z0-9]/g, "").toUpperCase(),
+                    tipo_documento: "rut",
+                    telefono: telefono.trim(),
+                    email: String(email ?? "").trim() || null,
+                    monto_reserva: "0",
+                    motivo_reserva: nombrePrestacion || `Atencion de categoria ${idCategoriaReserva}`,
+                    id_tarifaProfesional: id_tarifaProfesional || null,
+                    nombre_prestacion: nombrePrestacion,
+                });
+
+                if (intento.insertado) {
+                    return res.status(200).json({
+                        success: true,
+                        message: true,
+                        data: {
+                            id_reserva: intento.insertId,
+                            id_profesional: agenda.id_profesional,
+                            nombreProfesional: agenda.nombreProfesional,
+                            nombreServicio,
+                            duracionMin,
+                            fecha,
+                            horaInicio,
+                        },
+                    });
+                }
+            }
+
+            return res.status(409).json({ success: false, message: "conflicto" });
+        } catch (error) {
+            console.error("[RESERVAS] insertarReservaAtencion:", error.message);
+            return res.status(500).json({ success: false, message: "serverError" });
         }
     }
 

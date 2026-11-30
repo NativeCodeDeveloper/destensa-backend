@@ -9,6 +9,10 @@ const router = Router();
 router.post("/validar", ReservaPacienteController.validacionDisponibilidad);
 router.post("/insertarReservaPacienteFicha", ReservaPacienteController.insertarReservaPaciente); // INSERTAR PACIENTE SIN FICHA PARA CAMBIARA MODO FICHA DEBE CAMBIARSE EL METODO
 
+// NICODEX: paso final del flujo por atenciones (BOX/GYM): asigna automaticamente
+// la primera agenda libre de la categoria y guarda la reserva con su tarifa.
+router.post("/insertarReservaAtencion", ReservaPacienteController.insertarReservaAtencionController);
+
 // ── Todo lo demás exige sesión de Clerk ──
 // El orden importa: solo lo declarado DESPUÉS de este use() pasa por el gate.
 // Una ruta agregada arriba de esta línea quedaría pública sin querer.
