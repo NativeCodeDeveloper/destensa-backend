@@ -16,6 +16,8 @@ import {
     CODIGO_COMENTARIO_INVALIDO,
 } from "../services/camposReserva.js";
 import { leerDocumentoPaciente, mensajeErrorDocumento } from "../services/documentoPaciente.js";
+import { documentoNormalizado } from "../services/firma/rut.js";
+import { normalizarCelularChile } from "../services/celularChile.js";
 import { hoyClinica, minutosActualesClinica, esDiaHabil, APERTURA_MIN, CIERRE_MIN } from "../services/horarioClinica.js";
 import { ordenarAgendasPorCarga } from "../services/asignacionAgendas.js";
 
@@ -1028,6 +1030,27 @@ export default class ReservaPacienteController {
                 return res.status(422).json({ success: false, message: "diaNoHabil" });
             }
 
+            // Documento y celular se validan y normalizan aqui, no se confia en el
+            // front: en la BD quedan siempre iguales (RUT sin puntos ni guion,
+            // pasaporte/DNI en mayusculas, celular "+569..."), asi un mismo paciente
+            // no aparece duplicado por como lo escribio.
+            let documento;
+            try {
+                documento = leerDocumentoPaciente(req.body);
+            } catch (error) {
+                const codigo = mensajeErrorDocumento(error);
+                if (codigo) return res.status(422).json({ success: false, message: codigo });
+                throw error;
+            }
+            const numeroDocumento = documentoNormalizado(documento.tipo_documento, documento.rut);
+            if (!numeroDocumento) {
+                return res.status(422).json({ success: false, message: documento.tipo_documento === "rut" ? "rutInvalido" : "documento-invalido" });
+            }
+            const celular = normalizarCelularChile(telefono);
+            if (!celular) {
+                return res.status(422).json({ success: false, message: "telefonoInvalido" });
+            }
+
             // La tarifa es el contrato: la consulta valida que tarifa, categoria y
             // servicio esten activos y trae duracion, categoria, precio y servicio.
             const claseTarifas = new Tarifas_profesional();
@@ -1072,9 +1095,9 @@ export default class ReservaPacienteController {
             const paciente = {
                 nombrePaciente: nombre.trim(),
                 apellidoPaciente: apellido.trim(),
-                rut: String(rut).replace(/[^a-zA-Z0-9]/g, "").toUpperCase(),
-                tipo_documento: "rut",
-                telefono: telefono.trim(),
+                rut: numeroDocumento,
+                tipo_documento: documento.tipo_documento,
+                telefono: celular,
                 email: String(email ?? "").trim() || null,
             };
 
