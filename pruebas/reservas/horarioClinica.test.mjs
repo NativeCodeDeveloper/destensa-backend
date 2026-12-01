@@ -25,6 +25,7 @@ const DOMINGO = "2026-12-06";
 // Instantes con hora local de Santiago conocida (verano 2026: UTC−3).
 const AHORA_1117 = new Date("2026-12-02T14:17:00Z"); // 11:17 de ese miércoles
 const AHORA_1000 = new Date("2026-12-02T13:00:00Z"); // 10:00 en punto
+const AHORA_0900 = new Date("2026-12-02T12:00:00Z"); // 09:00 en punto
 const AHORA_2250 = new Date("2026-12-03T01:50:00Z"); // 22:50 de ese miércoles
 const AHORA_MADRUGADA = new Date("2026-12-02T03:05:00Z"); // 00:05 (hourCycle h23: "00:05", nunca "24:05")
 
@@ -56,15 +57,19 @@ test("día hábil: solo el domingo se excluye", () => {
     }
 });
 
-test("inicio mínimo: futuro abre a la apertura, hoy al siguiente borde de grilla, pasado no abre", () => {
-    assert.equal(inicioMinimoDeFecha(SABADO, AHORA_1117), APERTURA_MIN);
-    // 11:17 → siguiente borde 11:30 (nunca minutos fuera de la grilla).
-    assert.equal(inicioMinimoDeFecha(MIERCOLES, AHORA_1117), 690);
-    assert.equal(inicioMinimoDeFecha(MIERCOLES, AHORA_1000), 600);
-    assert.equal(inicioMinimoDeFecha(MIERCOLES, AHORA_MADRUGADA), APERTURA_MIN);
+test("inicio mínimo: futuro abre a la apertura, hoy tras el bloque de tratamiento en curso", () => {
+    assert.equal(inicioMinimoDeFecha(SABADO, 30, AHORA_1117), APERTURA_MIN);
+    // 11:17 con duración 30 → fin del bloque 11:30.
+    assert.equal(inicioMinimoDeFecha(MIERCOLES, 30, AHORA_1117), 690);
+    // 10:00 en punto: el bloque que empieza a las 10 ya corrió; con 30 min el primer inicio es 10:30.
+    assert.equal(inicioMinimoDeFecha(MIERCOLES, 30, AHORA_1000), 630);
+    assert.equal(inicioMinimoDeFecha(MIERCOLES, 60, AHORA_1000), 660);
+    // 09:00 con 60 min: no se ofrece 09:00, primer inicio 10:00.
+    assert.equal(inicioMinimoDeFecha(MIERCOLES, 60, AHORA_0900), 600);
+    assert.equal(inicioMinimoDeFecha(MIERCOLES, 30, AHORA_MADRUGADA), APERTURA_MIN);
     // 22:50 → borde 23:00; la grilla lo descarta porque el bloque ya no cabe.
-    assert.equal(inicioMinimoDeFecha(MIERCOLES, AHORA_2250), CIERRE_MIN);
-    assert.equal(inicioMinimoDeFecha("2026-12-01", AHORA_1117), null);
+    assert.equal(inicioMinimoDeFecha(MIERCOLES, 30, AHORA_2250), CIERRE_MIN);
+    assert.equal(inicioMinimoDeFecha("2026-12-01", 30, AHORA_1117), null);
 });
 
 test("grilla de inicios: solo bloques que caben completos en la jornada", () => {
@@ -87,6 +92,7 @@ test("grilla: domingos y fechas pasadas no se ofrecen", () => {
 
 test("grilla de HOY: arranca después de la hora actual y no ofrece horas ya pasadas", () => {
     assert.deepEqual(horariosDeInicioGrilla(MIERCOLES, 30, AHORA_1117)[0], "11:30");
+    assert.deepEqual(horariosDeInicioGrilla(MIERCOLES, 60, AHORA_0900)[0], "10:00");
     assert.deepEqual(horariosDeInicioGrilla(MIERCOLES, 30, AHORA_MADRUGADA)[0], "08:00");
     // 22:50: el siguiente slot (23:00) ya no deja caber un bloque.
     assert.deepEqual(horariosDeInicioGrilla(MIERCOLES, 30, AHORA_2250), []);

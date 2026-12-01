@@ -58,17 +58,26 @@ export function esDiaHabil(claveFecha) {
 
 /**
  * Primer inicio de la grilla aceptado para la fecha, o null si la fecha ya pasó.
- * Un día futuro abre en la hora de apertura; HOY abre en el siguiente borde de
- * grilla después de la hora actual de la clínica (10:17 → 10:30, nunca horas ya
- * pasadas ni minutos fuera de la grilla).
+ * Día futuro: apertura. HOY: el primer borde de grilla en o después del fin del
+ * bloque de tratamiento en curso (bloques anclados a la apertura y de largo
+ * `duracionMin`). Ej.: son las 09:00 y la atención dura 60 min → no se ofrece
+ * 09:00; el primer inicio es 10:00 (09:17 → también 10:00).
  */
-export function inicioMinimoDeFecha(fecha, ahora = new Date()) {
+export function inicioMinimoDeFecha(fecha, duracionMin, ahora = new Date()) {
+    const duracion = Number(duracionMin);
+    if (!duracion || duracion <= 0) return null;
+
     const clave = String(fecha ?? "");
     // Claves civiles "AAAA-MM-DD": compararlas como texto es compararlas en el calendario.
     if (clave < hoyClinica(ahora)) return null;
-    let minimo = APERTURA_MIN;
-    if (clave === hoyClinica(ahora)) minimo = Math.max(minimo, minutosActualesClinica(ahora));
-    return Math.ceil(minimo / INTERVALO_GRILLA_MIN) * INTERVALO_GRILLA_MIN;
+    if (clave !== hoyClinica(ahora)) return APERTURA_MIN;
+
+    const ahoraMin = minutosActualesClinica(ahora);
+    if (ahoraMin < APERTURA_MIN) return APERTURA_MIN;
+
+    const relativo = ahoraMin - APERTURA_MIN;
+    const finBloqueEnCurso = APERTURA_MIN + Math.ceil((relativo + 1) / duracion) * duracion;
+    return Math.ceil(finBloqueEnCurso / INTERVALO_GRILLA_MIN) * INTERVALO_GRILLA_MIN;
 }
 
 /**
@@ -79,7 +88,7 @@ export function inicioMinimoDeFecha(fecha, ahora = new Date()) {
 export function horariosDeInicioGrilla(fecha, duracionMin, ahora = new Date()) {
     const duracion = Number(duracionMin);
     if (!duracion || duracion <= 0 || !esDiaHabil(fecha)) return [];
-    const inicioMinimo = inicioMinimoDeFecha(fecha, ahora);
+    const inicioMinimo = inicioMinimoDeFecha(fecha, duracion, ahora);
     if (!inicioMinimo) return [];
     const horas = [];
     for (let inicio = inicioMinimo; inicio + duracion <= CIERRE_MIN; inicio += INTERVALO_GRILLA_MIN) {

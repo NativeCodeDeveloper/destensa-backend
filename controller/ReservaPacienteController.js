@@ -18,7 +18,7 @@ import {
 import { leerDocumentoPaciente, mensajeErrorDocumento } from "../services/documentoPaciente.js";
 import { documentoNormalizado } from "../services/firma/rut.js";
 import { normalizarCelularChile } from "../services/celularChile.js";
-import { hoyClinica, minutosActualesClinica, esDiaHabil, APERTURA_MIN, CIERRE_MIN } from "../services/horarioClinica.js";
+import { hoyClinica, inicioMinimoDeFecha, esDiaHabil, APERTURA_MIN, CIERRE_MIN } from "../services/horarioClinica.js";
 import { ordenarAgendasPorCarga } from "../services/asignacionAgendas.js";
 
 function responderErrorReserva(res, error) {
@@ -75,7 +75,7 @@ async function registrarPacienteDeReservaAtencion(paciente) {
 }
 
 // NICODEX: notificaciones del flujo por atenciones. Reutiliza los mismos servicios
-// del flujo administrativo (correo al paciente, correo al equipo, WhatsApp y correo
+// del flujo administrativo (correo al paciente, correo al equipo, y correo
 // al profesional de la agenda asignada), con origen "web" para que el equipo
 // distinga estas reservas. Ningún fallo de correo/WhatsApp se propaga: la reserva
 // ya está registrada y responder 500 haría reintentar y duplicar la hora.
@@ -123,17 +123,7 @@ async function notificarReservaPorAtencion({ reserva, paciente, agenda }) {
         id_reserva,
     }).catch((err) => console.error("[MAIL EQUIPO] Error:", err.message));
 
-    notificacionAgendamiento({
-        telefono,
-        nombre: nombrePaciente,
-        apellido: apellidoPaciente,
-        nombreProfesional,
-        motivo_reserva,
-        fecha: fechaInicio,
-        hora: horaInicio,
-        id_reserva,
-    }).catch((err) => console.error("[WSP] Error:", err.message));
-
+    
     try {
         const claseProfesionales = new Profesionales();
         const correoEnArray = await claseProfesionales.seleccionarCorreoEspecificoPorProfesional(agenda.id_profesional);
@@ -401,20 +391,6 @@ export default class ReservaPacienteController {
                     console.error("[MAIL EQUIPO] Error actualización:", err.message);
                 });
 
-                notificacionActualizacionAgendamiento({
-                    telefono,
-                    nombre: nombrePaciente,
-                    nombreProfesional : nombreProfesional,
-                    motivo_reserva : motivo_reserva,
-                    apellido: apellidoPaciente,
-                    fecha: fechaInicio,
-                    hora: horaInicio,
-                    id_reserva
-                }).catch(err => {
-                    console.error("[WSP] Error actualización:", err.message);
-                });
-
-
                 const claseProfesionales = new Profesionales();
                 const correoEnArray = await claseProfesionales.seleccionarCorreoEspecificoPorProfesional(id_profesional);
                 const correoDelProfesional = correoEnArray[0].correoContacto;
@@ -569,8 +545,7 @@ export default class ReservaPacienteController {
                 documento.tipo_documento)
 
             if (resultadoQuery.affectedRows > 0) {
-                // Une la aceptación de la política de privacidad (registrada antes por la página
-                // pública) con esta reserva y el paciente. Nunca lanza: la reserva no se pierde.
+                
                 await vincularAceptacionConReserva(token_aceptacion, resultadoQuery.insertId, documento.rut);
 
                 if (correoNormalizado) {
@@ -614,23 +589,7 @@ export default class ReservaPacienteController {
                     console.error("[MAIL EQUIPO] Error:", err.message);
                 });
 
-                notificacionAgendamiento({
-                    telefono,
-                    nombre: nombrePaciente,
-                    apellido: apellidoPaciente,
-                    nombreProfesional : nombreProfesional,
-                    motivo_reserva : motivo_reserva,
-                    fecha: fechaInicio,
-                    hora: horaInicio,
-                    id_reserva: resultadoQuery.insertId
-                }).catch(err => {
-                    console.error("[WSP] Error:", err.message);
-                });
 
-                // NICODEX: la reserva YA quedó creada arriba. Una falla al notificar al
-                // profesional (agenda inexistente, sin correo, servicio de mail caido)
-                // no debe devolver 500: el usuario creeria que fallo y volveria a
-                // agendar, duplicando la hora. La notificacion va protegida.
                 try {
                     const claseProfesionales = new Profesionales();
                     const correoEnArray = await claseProfesionales.seleccionarCorreoEspecificoPorProfesional(id_profesional);
@@ -1013,6 +972,7 @@ export default class ReservaPacienteController {
             } = req.body;
 
             const formatoHora = /^\d{2}:\d{2}$/;
+
             if (!id_tarifaProfesional || !esFechaCivilValida(fecha) || !formatoHora.test(String(horaInicio ?? ""))) {
                 return res.status(400).json({ success: false, message: "sindata" });
             }
@@ -1072,8 +1032,9 @@ export default class ReservaPacienteController {
             if (inicioMin < APERTURA_MIN || finMin > CIERRE_MIN) {
                 return res.status(422).json({ success: false, message: "fueraDeHorario" });
             }
-            // La hora de HOY ya paso (zona de la clinica).
-            if (fecha === hoyChile && inicioMin < minutosActualesClinica()) {
+            // HOY: misma regla que la grilla pública (bloque de tratamiento completo).
+            const minimoInicioHoy = inicioMinimoDeFecha(fecha, duracionMin);
+            if (fecha === hoyChile && (minimoInicioHoy === null || inicioMin < minimoInicioHoy)) {
                 return res.status(422).json({ success: false, message: "horaPasada" });
             }
             const horaFinalizacion = `${String(Math.floor(finMin / 60)).padStart(2, "0")}:${String(finMin % 60).padStart(2, "0")}:00`;

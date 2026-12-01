@@ -276,8 +276,8 @@ export default class CategoriaAtencionController {
 
             // Grilla de inicios: cada 30 minutos entre las 08:00 y (23:00 - duracion),
             // la misma ventana que dibuja la agenda del dashboard. Domingos y fechas
-            // pasadas no se ofrecen; si la fecha es HOY (zona de la clinica) la
-            // grilla arranca en el siguiente borde de 30 minutos despues de ahora.
+            // pasadas no se ofrecen; si la fecha es HOY arranca despues del bloque de
+            // tratamiento en curso (ver inicioMinimoDeFecha en horarioClinica.js).
             const horarios = horariosDeInicioGrilla(String(fecha), duracionMin);
 
             const data = [];

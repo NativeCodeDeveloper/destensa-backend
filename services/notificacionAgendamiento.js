@@ -120,7 +120,7 @@ function construirHtmlCorreoPaciente({
 }) {
     const tabla = construirTablaDetalle([
         { label: "Paciente", value: normalizarTextoCorreo(nombrePaciente) },
-        { label: "Profesional", value: normalizarTextoCorreo(nombreProfesional) },
+        { label: "Lugar de Atención", value: normalizarTextoCorreo(nombreProfesional) },
         { label: "RUT", value: formatearRutCorreo(rut) },
         { label: "Teléfono", value: normalizarTextoCorreo(telefono) },
         { label: "Inicio", value: `${normalizarTextoCorreo(fechaInicio)} ${normalizarTextoCorreo(horaInicio)}` },
@@ -271,7 +271,7 @@ export default class NotificacionAgendamiento {
             `Tu cita en ${empresa} ha sido actualizada.\n\n` +
             `Detalle actualizado:\n` +
             `• Nombre: ${nombrePaciente} ${apellidoPaciente}\n` +
-            `• Profesional: ${nombreProfesional}\n` +
+            `• Lugar de Atención: ${nombreProfesional}\n` +
             `• RUT: ${rut}\n` +
             `• Teléfono: ${telefono}\n` +
             `• Inicio: ${fechaInicio} ${horaInicio}\n` +
@@ -433,7 +433,7 @@ export default class NotificacionAgendamiento {
             `Tu cita en ${empresa} ha sido registrada.\n\n` +
             `Detalle de tu reserva:\n` +
             `• Nombre: ${nombrePaciente} ${apellidoPaciente}\n` +
-            `• Profesional: ${nombreProfesional}\n` +
+            `• Lugar de atencion: ${nombreProfesional}\n` +
             `• RUT: ${rut}\n` +
             `• Teléfono: ${telefono}\n` +
             `• Inicio: ${fechaInicio} ${horaInicio}\n` +
@@ -615,7 +615,7 @@ export default class NotificacionAgendamiento {
                     `• ID Reserva: ${id_reserva}\n` +
                     `• Fecha: ${fechaCorreo}\n` +
                     `• Hora: ${horaCorreo}\n` +
-                    `• Profesional: ${profesionalCorreo}\n` +
+                    `• Lugar de Atención: ${profesionalCorreo}\n` +
                     `• Motivo: ${motivoCorreo}\n` +
                     `• Monto: $${montoCorreo}\n\n` +
                     `${detalleAccion}`;
@@ -653,7 +653,7 @@ export default class NotificacionAgendamiento {
                     `• ID Reserva: ${id_reserva}\n` +
                     `• Fecha: ${fechaCorreo}\n` +
                     `• Hora: ${horaCorreo}\n` +
-                    `• Profesional: ${profesionalCorreo}\n` +
+                    `• Lugar de Atención: ${profesionalCorreo}\n` +
                     `• Motivo: ${motivoCorreo}\n` +
                     `• Monto: $${montoCorreo}\n\n` +
                     `${detalleAccion}`;
@@ -670,7 +670,7 @@ export default class NotificacionAgendamiento {
                     `• ID Reserva: ${id_reserva}\n` +
                     `• Fecha: ${fechaCorreo}\n` +
                     `• Hora: ${horaCorreo}\n` +
-                    `• Profesional: ${profesionalCorreo}\n` +
+                    `• Lugar de Atención: ${profesionalCorreo}\n` +
                     `• Motivo: ${motivoCorreo}\n` +
                     `• Monto: $${montoCorreo}\n\n` +
                     `${detalleAccion}`;

@@ -107,4 +107,7 @@ export default class BloqueoAgendaController {
             return res.status(400).send({message : "serverError"});
         }
     }
+
+    
+    
 }
