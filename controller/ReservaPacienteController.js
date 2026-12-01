@@ -343,12 +343,20 @@ export default class ReservaPacienteController {
                 return res.status(404).send({message: 'sindata'})
             }
 
+            const claseReservaPaciente = new ReservaPacientes();
+
+            // Un box solo atiende su categoria: la cita no puede pasar a un box de otra.
+            // Si el box actual no tiene categoria (datos antiguos) no se restringe.
+            const categorias = await claseReservaPaciente.seleccionarCategoriasParaMover(id_reserva, id_profesional);
+            if (categorias?.categoriaOrigen && String(categorias.categoriaOrigen) !== String(categorias.categoriaDestino ?? "")) {
+                return res.status(409).json({ message: "categoriaDistinta", categoria: categorias.nombreCategoriaOrigen || null });
+            }
+
             // Ausentes = null = se conserva lo guardado (clientes que no envían estos campos).
             const {prevision, comentario} = leerCamposOpcionalesReserva(req.body, {esActualizacion: true});
             // Tipo ausente = null = se conserva el guardado; pasaporte/DNI se validan y limpian.
             const documento = leerDocumentoPaciente(req.body, {esActualizacion: true});
 
-            const claseReservaPaciente = new ReservaPacientes();
             const resultadoQuery = await claseReservaPaciente.actualizarReserva(nombrePaciente, apellidoPaciente, documento.rut, telefono, email, fechaInicio, horaInicio, fechaFinalizacion, horaFinalizacion,monto_reserva, motivo_reserva, estadoReserva, id_profesional, id_reserva, prevision, comentario, documento.tipo_documento);
 
             if (resultadoQuery.affectedRows > 0) {

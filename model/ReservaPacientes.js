@@ -688,4 +688,22 @@ reservaPacientes.preference_id = ?`;
         }
     }
 
+    // Categoria de atencion del box ACTUAL de la reserva y del box DESTINO, en una
+    // sola consulta. Un box solo atiende su categoria: lo usa actualizarReservacion
+    // para no dejar una cita en un box de otra. null si la reserva no existe.
+    async seleccionarCategoriasParaMover(id_reserva, id_profesionalDestino) {
+        const conexion = DataBase.getInstance();
+        const query = `
+            SELECT origen.idCategoriaAtencion AS categoriaOrigen,
+                   destino.idCategoriaAtencion AS categoriaDestino,
+                   categoria.descripcionCategoria AS nombreCategoriaOrigen
+            FROM reservaPacientes r
+            INNER JOIN profesionales origen ON origen.id_profesional = r.id_profesional
+            LEFT JOIN profesionales destino ON destino.id_profesional = ?
+            LEFT JOIN categoriaAtencion categoria ON categoria.idCategoriaAtencion = origen.idCategoriaAtencion
+            WHERE r.id_reserva = ?`;
+        const filas = await conexion.ejecutarQuery(query, [id_profesionalDestino, id_reserva]);
+        return Array.isArray(filas) && filas.length > 0 ? filas[0] : null;
+    }
+
 }
